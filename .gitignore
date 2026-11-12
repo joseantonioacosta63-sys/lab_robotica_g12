@@ -1,0 +1,15 @@
+# Archivos temporales de Python
+__pycache__/
+*.pyc
+*.pyo
+
+# Archivos generados por Python
+*.egg-info/
+
+# Directorios generados por ROS 2
+build/
+install/
+log/
+
+# Archivos de editores
+.vscode/
