@@ -68,7 +68,9 @@ class TurtlebotController(Node):
         # Note: You could transform next goal to local robot coordinates to compute control law more easily   #
         # Note: You should saturate the maximum angular and linear robot velocities                           #
         #######################################################################################################
-        
+        # Velocidades iniciales: robot detenido
+        linear = 0.0
+        angular = 0.0
         # Publish velocity command
         self.publish(linear, angular)
 
