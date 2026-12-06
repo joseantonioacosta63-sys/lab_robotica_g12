@@ -1,0 +1,6 @@
+Goals reached: True
+Elapsed time: 64.223402
+Traveled distance: 4.800757
+Min distance to obstacles: 0.309256
+Avg distance to obstacles: 0.380000
+Collision penalties: 0
