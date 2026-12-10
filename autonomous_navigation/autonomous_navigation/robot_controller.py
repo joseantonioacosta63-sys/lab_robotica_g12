@@ -9,6 +9,7 @@ import tf2_geometry_msgs  # noqa: F401  (registers PoseStamped transform support
 
 from geometry_msgs.msg import TwistStamped
 from geometry_msgs.msg import PoseStamped
+from nav_msgs.msg import Path
 # Importamos datos del LIDAR para evitar colisiones
 from sensor_msgs.msg import LaserScan
 from rclpy.qos import qos_profile_sensor_data
@@ -24,6 +25,11 @@ class TurtlebotController(Node):
         # Initialize internal data
         self.goal = PoseStamped()
         self.goal_received = False
+        # Seguimiento de trayectorias
+        self.waypoints = []
+        self.waypoint_index = 0
+        self.path_active = False
+        self.path_completed = False
 
         # TF2 buffer/listener
         self.tf_buffer = tf2_ros.Buffer()
@@ -32,6 +38,7 @@ class TurtlebotController(Node):
         # Subscribers / publishers
         self.cmd_vel_pub = self.create_publisher(TwistStamped, 'cmd_vel', 10)
         self.create_subscription(PoseStamped, 'goal_pose', self.goal_callback, 10)
+        self.create_subscription(Path, 'path', self.path_callback, 10)
 
         # Suscripción al LIDAR para evitar colisiones
         self.scan_sub = self.create_subscription(LaserScan, 'scan', self.scan_callback, qos_profile_sensor_data)
@@ -74,6 +81,25 @@ class TurtlebotController(Node):
         self.goal_received = True
         self.nav_state = 'GOAL'
 
+    def path_callback(self, path):
+        # No reiniciar una trayectoria activa o ya completada
+        if self.path_active or self.path_completed:
+            return
+
+        if not path.poses:
+            return
+
+        # Guardar los waypoints
+        self.waypoints = list(path.poses)
+        self.waypoint_index = 0
+        self.path_active = True
+
+        self.get_logger().info(
+            f'Trayectoria recibida: {len(self.waypoints)} puntos'
+        )
+
+        # Seleccionar el primer waypoint
+        self.goal_callback(self.waypoints[0])
 
     def scan_callback(self, scan):
 
@@ -179,9 +205,33 @@ class TurtlebotController(Node):
             self.get_logger().info('Goal not received. Waiting...')
             return
 
-        # Check if the final goal has been reached
+        
+        # Comprobar si hemos alcanzado el objetivo actual
         if self.goal_reached():
-            self.get_logger().info('GOAL REACHED!!! Stopping!')
+
+            if self.path_active:
+                self.waypoint_index += 1
+
+                # Todavia quedan puntos por recorrer
+                if self.waypoint_index < len(self.waypoints):
+                    self.get_logger().info(
+                        f'Waypoint alcanzado. Siguiente: '
+                        f'{self.waypoint_index + 1}/{len(self.waypoints)}'
+                    )
+
+                    self.goal_callback(
+                        self.waypoints[self.waypoint_index]
+                    )
+                    return
+
+                # Hemos completado todos los puntos
+                self.get_logger().info('TRAYECTORIA COMPLETADA')
+                self.path_active = False
+                self.path_completed = True
+
+            else:
+                self.get_logger().info('GOAL REACHED!!! Stopping!')
+
             self.nav_state = 'GOAL'
             self.publish(0.0, 0.0)
             self.goal_received = False
@@ -311,36 +361,33 @@ class TurtlebotController(Node):
                     linear = 0.12
                     angular = 2.0 * sign * (side - 0.23)
 
-        # Saturaciones y seguridad
+		              
+	# Saturaciones y seguridad
+        
+        # Saturaciones de velocidad
         linear = max(0.0, min(0.20, linear))
-        angular = max(-1.20, min(1.20, angular))
+        angular = max(-0.8, min(0.8, angular))
 
+        # Seguridad: detener el avance si no hay datos LiDAR
         if self.min_distance is None:
             linear = 0.0
             angular = 0.0
 
-        elif self.min_distance <= 0.15:
+        # Proteger frente a obstaculos muy cercanos
+        elif self.min_distance <= 0.12:
             linear = 0.0
 
-        elif self.min_distance < 0.23:
-            linear *= (self.min_distance - 0.15) / 0.08
+        # Controlar la distancia frontal
+        elif self.front_distance <= 0.18:
+            linear = 0.0
 
-        # Publicar velocidades
+        elif self.front_distance < 0.30:
+            linear *= (self.front_distance - 0.18) / 0.12
+
+        # Publicar una sola orden de velocidad
         self.publish(linear, angular)
-        # Saturacion de velocidad angular
-        angular = max(-0.8, min(0.8, angular))
 
-        # Control de seguridad
-        if self.min_distance is None: 
-            linear = 0.0
-            angular = 0.0
-        elif self.min_distance <= 0.15:
-            linear = 0.0
-        elif self.min_distance < 0.23:
-            linear *= (self.min_distance - 0.15) / 0.08
-                        
-        # Publish velocity command
-        self.publish(linear, angular)
+
 
     def goal_reached(self):
         # Return True if the goal was reached, False otherwise
